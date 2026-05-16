@@ -1,0 +1,9 @@
+flask
+flask-cors
+open-clip-torch
+torch
+torchvision
+Pillow
+supabase
+python-dotenv
+requests

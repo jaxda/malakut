@@ -1,0 +1,508 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Malakut</title>
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/holistic/holistic.js" crossorigin="anonymous"></script>
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/build/three.min.js" crossorigin="anonymous"></script>
+<style>
+  :root {
+    --bg: #0c0c0d;
+    --surface: #161618;
+    --border: rgba(255,255,255,0.08);
+    --accent: #c9a96e;
+    --text: #e8e4dc;
+    --muted: rgba(232,228,220,0.45);
+    --radius: 10px;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: var(--bg); color: var(--text); font-family: 'Georgia', serif; min-height: 100vh; }
+
+  /* ---------- header ---------- */
+  header { padding: 32px 40px 0; display: flex; align-items: baseline; gap: 16px; }
+  h1 { font-size: 22px; font-weight: 400; letter-spacing: 0.12em; color: var(--accent); }
+  .tagline { font-size: 12px; color: var(--muted); font-family: sans-serif; }
+
+  /* ---------- main layout ---------- */
+  main { display: grid; grid-template-columns: 320px 1fr; gap: 24px; padding: 24px 40px 40px; }
+
+  /* ---------- left panel ---------- */
+  .panel { background: var(--surface); border: 0.5px solid var(--border); border-radius: var(--radius); padding: 20px; display: flex; flex-direction: column; gap: 20px; }
+
+  /* camera area */
+  #camera-wrap { position: relative; width: 100%; aspect-ratio: 4/3; background: #000; border-radius: 6px; overflow: hidden; }
+  #video, #canvas { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+  #canvas { pointer-events: none; }
+  .cam-btn { position: absolute; bottom: 8px; right: 8px; background: var(--accent); color: #000; border: none; padding: 6px 14px; border-radius: 4px; cursor: pointer; font-size: 12px; font-family: sans-serif; }
+
+  /* gesture capture button */
+  #btn-gesture { position: absolute; bottom: 8px; left: 8px; background: var(--surface); color: var(--accent); border: 1px solid var(--accent); padding: 6px 14px; border-radius: 4px; cursor: pointer; font-size: 12px; font-family: sans-serif; transition: opacity 0.2s; }
+  #btn-gesture:disabled { opacity: 0.35; cursor: not-allowed; }
+
+  /* upload zone */
+  #drop-zone { border: 1px dashed var(--border); border-radius: 6px; padding: 20px; text-align: center; cursor: pointer; transition: border-color 0.2s; font-size: 13px; color: var(--muted); font-family: sans-serif; }
+  #drop-zone:hover, #drop-zone.drag-over { border-color: var(--accent); color: var(--text); }
+  #file-input { display: none; }
+  #preview { width: 100%; border-radius: 6px; margin-top: 10px; display: none; }
+
+  /* filters */
+  .filter-group label { display: block; font-size: 11px; letter-spacing: 0.08em; color: var(--muted); font-family: sans-serif; text-transform: uppercase; margin-bottom: 6px; }
+  select { width: 100%; background: var(--bg); color: var(--text); border: 0.5px solid var(--border); border-radius: 4px; padding: 7px 10px; font-size: 13px; font-family: sans-serif; cursor: pointer; }
+  select:focus { outline: none; border-color: var(--accent); }
+
+  /* search button */
+  #btn-search { width: 100%; padding: 12px; background: var(--accent); color: #000; border: none; border-radius: 6px; font-size: 14px; font-family: sans-serif; cursor: pointer; letter-spacing: 0.06em; transition: opacity 0.2s; }
+  #btn-search:hover { opacity: 0.85; }
+  #btn-search:disabled { opacity: 0.4; cursor: not-allowed; }
+
+  /* ---------- results ---------- */
+  #results { column-count: 3; column-gap: 12px; }
+  .result-card { break-inside: avoid; margin-bottom: 12px; position: relative; overflow: hidden; border-radius: 6px; cursor: pointer; background: var(--surface); }
+  .result-card img { width: 100%; display: block; transition: transform 0.3s; }
+  .result-card:hover img { transform: scale(1.04); }
+  .result-card .info { position: absolute; bottom: 0; left: 0; right: 0; padding: 10px; background: linear-gradient(transparent, rgba(0,0,0,0.85)); font-size: 11px; font-family: sans-serif; opacity: 0; transition: opacity 0.2s; }
+  .result-card:hover .info { opacity: 1; }
+  .info .title { color: #fff; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .info .meta { color: rgba(255,255,255,0.55); margin-top: 2px; }
+  .info .source-badge { display: inline-block; font-size: 9px; padding: 2px 6px; border-radius: 3px; background: var(--accent); color: #000; margin-top: 4px; letter-spacing: 0.05em; text-transform: uppercase; }
+
+  #status { font-size: 13px; color: var(--muted); font-family: sans-serif; padding: 40px; text-align: center; }
+
+  /* ---------- 3D mesh ---------- */
+  #mesh-wrap { position: relative; width: 100%; background: #111113; border-radius: 6px; overflow: hidden; }
+  #mesh-canvas { display: block; width: 100%; height: 210px; cursor: grab; }
+  #mesh-canvas:active { cursor: grabbing; }
+  #btn-pose-search { position: absolute; bottom: 8px; right: 8px; background: var(--accent); color: #000; border: none; padding: 6px 14px; border-radius: 4px; cursor: pointer; font-size: 12px; font-family: sans-serif; }
+  #btn-mesh { width: 100%; padding: 8px; background: transparent; color: var(--muted); border: 0.5px solid var(--border); border-radius: 4px; cursor: pointer; font-size: 12px; font-family: sans-serif; }
+</style>
+</head>
+<body>
+
+<header>
+  <h1>MALAKUT</h1>
+  <span class="tagline">wordless visual search</span>
+</header>
+
+<main>
+  <!-- left panel -->
+  <div class="panel">
+
+    <!-- camera -->
+    <div>
+      <div id="camera-wrap">
+        <video id="video" autoplay playsinline></video>
+        <canvas id="canvas"></canvas>
+        <button class="cam-btn" id="btn-capture" style="display:none">● yakala</button>
+        <button id="btn-gesture" style="display:none" disabled>✋ yakala</button>
+      </div>
+      <button onclick="toggleCamera()" id="btn-cam" style="width:100%;margin-top:8px;padding:8px;background:transparent;color:var(--muted);border:0.5px solid var(--border);border-radius:4px;cursor:pointer;font-size:12px;font-family:sans-serif;">
+        kamerayı aç
+      </button>
+    </div>
+
+    <!-- upload -->
+    <div id="drop-zone" onclick="document.getElementById('file-input').click()">
+      <div>↑ fotoğraf yükle veya bırak</div>
+      <input type="file" id="file-input" accept="image/*">
+      <img id="preview">
+    </div>
+
+    <!-- 3D mesh -->
+    <div>
+      <div id="mesh-wrap" style="display:none">
+        <canvas id="mesh-canvas"></canvas>
+        <button id="btn-pose-search">Bu pozu ara</button>
+      </div>
+      <button onclick="toggleMesh()" id="btn-mesh">3D mesh</button>
+    </div>
+
+    <!-- filters -->
+    <div class="filter-group">
+      <label>Dönem</label>
+      <select id="f-period">
+        <option value="">tümü</option>
+        <option>Ancient</option>
+        <option>Renaissance</option>
+        <option>Baroque</option>
+        <option>Modern</option>
+        <option>Contemporary</option>
+      </select>
+    </div>
+
+    <div class="filter-group">
+      <label>Medium</label>
+      <select id="f-medium">
+        <option value="">tümü</option>
+        <option value="painting">Resim</option>
+        <option value="drawing">Çizim</option>
+        <option value="sculpture">Heykel</option>
+        <option value="photograph">Fotoğraf</option>
+      </select>
+    </div>
+
+    <div class="filter-group">
+      <label>Atmosfer</label>
+      <select id="f-atmosphere">
+        <option value="">tümü</option>
+        <option value="dramatic">Dramatic</option>
+        <option value="soft">Soft</option>
+        <option value="dark">Dark</option>
+        <option value="bright">Bright</option>
+      </select>
+    </div>
+
+    <button id="btn-search" disabled onclick="doSearch()">ara</button>
+  </div>
+
+  <!-- results -->
+  <div>
+    <div id="status">bir görsel seç veya kameradan yakala</div>
+    <div id="results"></div>
+  </div>
+</main>
+
+<script>
+const API = "http://localhost:5000";
+let currentFile = null;
+
+// ---- file upload ----
+const dropZone = document.getElementById("drop-zone");
+const fileInput = document.getElementById("file-input");
+const preview  = document.getElementById("preview");
+
+fileInput.addEventListener("change", e => setFile(e.target.files[0]));
+dropZone.addEventListener("dragover",  e => { e.preventDefault(); dropZone.classList.add("drag-over"); });
+dropZone.addEventListener("dragleave", () => dropZone.classList.remove("drag-over"));
+dropZone.addEventListener("drop", e => { e.preventDefault(); dropZone.classList.remove("drag-over"); setFile(e.dataTransfer.files[0]); });
+
+function setFile(f) {
+  if (!f) return;
+  currentFile = f;
+  preview.src = URL.createObjectURL(f);
+  preview.style.display = "block";
+  document.getElementById("btn-search").disabled = false;
+}
+
+// ---- camera ----
+let stream = null;
+async function toggleCamera() {
+  const btn        = document.getElementById("btn-cam");
+  const capBtn     = document.getElementById("btn-capture");
+  const gestureBtn = document.getElementById("btn-gesture");
+
+  if (mpCamera) {
+    mpCamera.stop();
+    mpCamera = null;
+    stream = null;
+    btn.textContent = "kamerayı aç";
+    capBtn.style.display    = "none";
+    gestureBtn.style.display = "none";
+    const canvas = document.getElementById("canvas");
+    canvas.getContext("2d").clearRect(0, 0, canvas.width, canvas.height);
+    return;
+  }
+
+  if (!holistic) await initMediaPipe();
+
+  const video = document.getElementById("video");
+  mpCamera = new Camera(video, {
+    onFrame: async () => { await holistic.send({ image: video }); },
+    width: 640,
+    height: 480
+  });
+  await mpCamera.start();
+  stream = video.srcObject;
+
+  btn.textContent = "kamerayı kapat";
+  capBtn.style.display    = "block";
+  gestureBtn.style.display = "block";
+  gestureBtn.disabled = true;
+}
+
+document.getElementById("btn-capture").addEventListener("click", () => {
+  const video  = document.getElementById("video");
+  const canvas = document.getElementById("canvas");
+  canvas.width  = video.videoWidth;
+  canvas.height = video.videoHeight;
+  canvas.getContext("2d").drawImage(video, 0, 0);
+  canvas.toBlob(blob => {
+    currentFile = new File([blob], "capture.jpg", { type: "image/jpeg" });
+    preview.src = URL.createObjectURL(currentFile);
+    preview.style.display = "block";
+    document.getElementById("btn-search").disabled = false;
+  }, "image/jpeg");
+});
+
+// ---- mediapipe gesture (holistic) ----
+let holistic = null, mpCamera = null;
+
+async function initMediaPipe() {
+  holistic = new Holistic({
+    locateFile: f => `https://cdn.jsdelivr.net/npm/@mediapipe/holistic/${f}`
+  });
+  holistic.setOptions({
+    modelComplexity: 1,
+    smoothLandmarks: true,
+    minDetectionConfidence: 0.5,
+    minTrackingConfidence: 0.5
+  });
+  holistic.onResults(onHolisticResults);
+}
+
+const POSE_CONNECTIONS = [
+  [11,12],[11,23],[12,24],[23,24],
+  [11,13],[13,15],[15,17],[15,19],[15,21],
+  [12,14],[14,16],[16,18],[16,20],[16,22],
+  [23,25],[25,27],[27,29],[27,31],
+  [24,26],[26,28],[28,30],[28,32],
+];
+
+const HAND_CONNECTIONS = [
+  [0,1],[1,2],[2,3],[3,4],
+  [0,5],[5,6],[6,7],[7,8],
+  [5,9],[9,10],[10,11],[11,12],
+  [9,13],[13,14],[14,15],[15,16],
+  [13,17],[17,18],[18,19],[19,20],
+  [0,17],
+];
+
+function onHolisticResults(results) {
+  const video  = document.getElementById("video");
+  const canvas = document.getElementById("canvas");
+  const ctx    = canvas.getContext("2d");
+  const w      = canvas.width  = video.videoWidth  || 320;
+  const h      = canvas.height = video.videoHeight || 240;
+
+  ctx.clearRect(0, 0, w, h);
+
+  // Confidence: ortalama visibility >= 0.5 olan omuz/kalça noktaları
+  let confident = false;
+  if (results.poseLandmarks) {
+    const keys = [11, 12, 23, 24];
+    const avg = keys.reduce((s, i) => s + (results.poseLandmarks[i]?.visibility ?? 0), 0) / keys.length;
+    confident = avg >= 0.5;
+  }
+  if (!confident && (results.leftHandLandmarks || results.rightHandLandmarks)) {
+    confident = true;
+  }
+  document.getElementById("btn-gesture").disabled = !confident;
+
+  // Vücut iskeleti — altın sarısı
+  if (results.poseLandmarks) {
+    drawSkeleton(ctx, results.poseLandmarks, POSE_CONNECTIONS, w, h, { color: "#c9a96e", lineW: 2, dotR: 4 });
+  }
+
+  // Eller — mavi
+  if (results.leftHandLandmarks) {
+    drawSkeleton(ctx, results.leftHandLandmarks, HAND_CONNECTIONS, w, h, { color: "#4d9fff", lineW: 1.5, dotR: 3 });
+  }
+  if (results.rightHandLandmarks) {
+    drawSkeleton(ctx, results.rightHandLandmarks, HAND_CONNECTIONS, w, h, { color: "#4d9fff", lineW: 1.5, dotR: 3 });
+  }
+}
+
+function drawSkeleton(ctx, lm, connections, w, h, { color, lineW, dotR }) {
+  ctx.strokeStyle = color;
+  ctx.lineWidth = lineW;
+  for (const [a, b] of connections) {
+    if (!lm[a] || !lm[b]) continue;
+    ctx.beginPath();
+    ctx.moveTo(lm[a].x * w, lm[a].y * h);
+    ctx.lineTo(lm[b].x * w, lm[b].y * h);
+    ctx.stroke();
+  }
+  ctx.fillStyle = color;
+  for (const p of lm) {
+    if (!p) continue;
+    ctx.beginPath();
+    ctx.arc(p.x * w, p.y * h, dotR, 0, Math.PI * 2);
+    ctx.fill();
+  }
+}
+
+// Yakala: canvas overlay'i (iskelet) siyah zemin üzerine yakala
+document.getElementById("btn-gesture").addEventListener("click", () => {
+  const canvas = document.getElementById("canvas");
+  const tmp    = document.createElement("canvas");
+  tmp.width    = canvas.width;
+  tmp.height   = canvas.height;
+  const tctx   = tmp.getContext("2d");
+  tctx.fillStyle = "#000";
+  tctx.fillRect(0, 0, tmp.width, tmp.height);
+  tctx.drawImage(canvas, 0, 0);
+  tmp.toBlob(blob => {
+    currentFile = new File([blob], "gesture.jpg", { type: "image/jpeg" });
+    preview.src = URL.createObjectURL(currentFile);
+    preview.style.display = "block";
+    doSearch();
+  }, "image/jpeg");
+});
+
+// ---- 3D mesh ----
+let threeRenderer = null, threeScene = null, threeCamera3D = null, threeAnim = null;
+let meshDrag = { active: false, lastX: 0, lastY: 0 };
+let humanoid = null;
+
+function toggleMesh() {
+  const wrap = document.getElementById("mesh-wrap");
+  const btn  = document.getElementById("btn-mesh");
+  if (wrap.style.display === "none") {
+    wrap.style.display = "block";
+    btn.textContent = "3D mesh'i kapat";
+    if (!threeRenderer) initThree();
+    else animateThree();
+  } else {
+    wrap.style.display = "none";
+    btn.textContent = "3D mesh";
+    if (threeAnim) { cancelAnimationFrame(threeAnim); threeAnim = null; }
+  }
+}
+
+function initThree() {
+  const canvas = document.getElementById("mesh-canvas");
+  const w = canvas.clientWidth || 280;
+  const h = canvas.clientHeight || 210;
+
+  threeScene = new THREE.Scene();
+  threeScene.background = new THREE.Color(0x111113);
+
+  threeCamera3D = new THREE.PerspectiveCamera(45, w / h, 0.1, 100);
+  threeCamera3D.position.set(0, 0.5, 3.5);
+
+  threeRenderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+  threeRenderer.setPixelRatio(window.devicePixelRatio);
+  threeRenderer.setSize(w, h);
+
+  threeScene.add(new THREE.AmbientLight(0xffffff, 0.4));
+  const dir = new THREE.DirectionalLight(0xc9a96e, 0.9);
+  dir.position.set(1, 2, 2);
+  threeScene.add(dir);
+  const fill = new THREE.DirectionalLight(0x334466, 0.3);
+  fill.position.set(-1, 0, -1);
+  threeScene.add(fill);
+
+  humanoid = buildHumanoid();
+  threeScene.add(humanoid);
+
+  canvas.addEventListener("mousedown",  e => { meshDrag.active = true; meshDrag.lastX = e.clientX; meshDrag.lastY = e.clientY; });
+  canvas.addEventListener("mousemove",  e => {
+    if (!meshDrag.active) return;
+    humanoid.rotation.y += (e.clientX - meshDrag.lastX) * 0.01;
+    humanoid.rotation.x += (e.clientY - meshDrag.lastY) * 0.005;
+    meshDrag.lastX = e.clientX;
+    meshDrag.lastY = e.clientY;
+  });
+  canvas.addEventListener("mouseup",    () => meshDrag.active = false);
+  canvas.addEventListener("mouseleave", () => meshDrag.active = false);
+
+  animateThree();
+}
+
+function mkBox(w, h, d, color) {
+  return new THREE.Mesh(
+    new THREE.BoxGeometry(w, h, d),
+    new THREE.MeshPhongMaterial({ color, shininess: 30 })
+  );
+}
+
+function buildHumanoid() {
+  const root  = new THREE.Object3D();
+  const skin  = 0xd4a96e;
+  const cloth = 0x3a3a4a;
+  const shoe  = 0x222222;
+
+  const head  = mkBox(0.28, 0.28, 0.22, skin);  head.position.set(0, 1.14, 0);
+  const torso = mkBox(0.52, 0.62, 0.22, cloth); torso.position.set(0, 0.65, 0);
+  const hips  = mkBox(0.46, 0.18, 0.20, cloth); hips.position.set(0, 0.31, 0);
+
+  const uArmL = mkBox(0.16, 0.34, 0.16, cloth); uArmL.position.set(-0.38, 0.67, 0);
+  const uArmR = mkBox(0.16, 0.34, 0.16, cloth); uArmR.position.set( 0.38, 0.67, 0);
+  const fArmL = mkBox(0.13, 0.30, 0.13, skin);  fArmL.position.set(-0.38, 0.33, 0);
+  const fArmR = mkBox(0.13, 0.30, 0.13, skin);  fArmR.position.set( 0.38, 0.33, 0);
+
+  const uLegL = mkBox(0.20, 0.36, 0.20, cloth); uLegL.position.set(-0.14,  0.06, 0);
+  const uLegR = mkBox(0.20, 0.36, 0.20, cloth); uLegR.position.set( 0.14,  0.06, 0);
+  const lLegL = mkBox(0.16, 0.36, 0.16, cloth); lLegL.position.set(-0.14, -0.30, 0);
+  const lLegR = mkBox(0.16, 0.36, 0.16, cloth); lLegR.position.set( 0.14, -0.30, 0);
+  const footL = mkBox(0.18, 0.08, 0.28, shoe);  footL.position.set(-0.14, -0.52, 0.05);
+  const footR = mkBox(0.18, 0.08, 0.28, shoe);  footR.position.set( 0.14, -0.52, 0.05);
+
+  [head, torso, hips, uArmL, uArmR, fArmL, fArmR,
+   uLegL, uLegR, lLegL, lLegR, footL, footR].forEach(m => root.add(m));
+
+  root.position.y = -0.3;
+  return root;
+}
+
+function animateThree() {
+  threeAnim = requestAnimationFrame(animateThree);
+  if (!meshDrag.active) humanoid.rotation.y += 0.005;
+  threeRenderer.render(threeScene, threeCamera3D);
+}
+
+document.getElementById("btn-pose-search").addEventListener("click", () => {
+  threeRenderer.render(threeScene, threeCamera3D);
+  document.getElementById("mesh-canvas").toBlob(blob => {
+    currentFile = new File([blob], "pose.jpg", { type: "image/jpeg" });
+    preview.src = URL.createObjectURL(currentFile);
+    preview.style.display = "block";
+    doSearch();
+  }, "image/jpeg");
+});
+
+// ---- search ----
+async function doSearch() {
+  if (!currentFile) return;
+  const btn = document.getElementById("btn-search");
+  btn.disabled = true;
+  btn.textContent = "aranıyor…";
+  document.getElementById("status").textContent = "aranıyor…";
+  document.getElementById("results").innerHTML = "";
+
+  const form = new FormData();
+  form.append("image", currentFile);
+  form.append("period",     document.getElementById("f-period").value);
+  form.append("medium",     document.getElementById("f-medium").value);
+  form.append("atmosphere", document.getElementById("f-atmosphere").value);
+
+  try {
+    const res  = await fetch(`${API}/search`, { method: "POST", body: form });
+    const data = await res.json();
+    renderResults(data);
+  } catch (e) {
+    document.getElementById("status").textContent = "hata: " + e.message;
+  }
+
+  btn.disabled = false;
+  btn.textContent = "ara";
+}
+
+function renderResults(items) {
+  const container = document.getElementById("results");
+  document.getElementById("status").textContent = "";
+
+  if (!items.length) {
+    document.getElementById("status").textContent = "sonuç bulunamadı";
+    return;
+  }
+
+  items.forEach(item => {
+    const card = document.createElement("div");
+    card.className = "result-card";
+    card.innerHTML = `
+      <img src="${item.image_url}" loading="lazy" alt="${item.title || ''}">
+      <div class="info">
+        <div class="title">${item.title || "İsimsiz"}</div>
+        <div class="meta">${item.creator || ""} ${item.date_str ? "· " + item.date_str : ""}</div>
+        <span class="source-badge">${item.source}</span>
+      </div>
+    `;
+    card.onclick = () => window.open(item.source_url, "_blank");
+    container.appendChild(card);
+  });
+}
+</script>
+</body>
+</html>
